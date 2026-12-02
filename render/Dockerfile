@@ -7,7 +7,7 @@ RUN CGO_ENABLED=1 go build -trimpath -o /out/whatsapp-bridge .
 
 FROM alpine:3 AS monarch-src
 ARG MONARCH_REPO=https://github.com/zmandell/monarch-mcp-server.git
-ARG MONARCH_REF=f29f5c66713635808313cb81d9b1a127ebd639f6
+ARG MONARCH_REF=a143d8b38564053d4910ae3fda82262081583d1b
 RUN apk add --no-cache git \
     && git init /src \
     && git -C /src fetch --depth 1 "$MONARCH_REPO" "$MONARCH_REF" \
