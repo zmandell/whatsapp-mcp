@@ -15,7 +15,7 @@ from whatsapp import (
     send_message as whatsapp_send_message,
     send_file as whatsapp_send_file,
     send_audio_message as whatsapp_audio_voice_message,
-    download_media as whatsapp_download_media
+    fetch_media as whatsapp_fetch_media
 )
 
 # Initialize FastMCP server
@@ -246,10 +246,10 @@ def download_media(
         pdf_pages: For PDFs, which pages to return, e.g. "1-3,7". Defaults to all
             pages up to a size limit; the metadata says where it stopped.
     """
-    file_path = whatsapp_download_media(message_id, chat_jid)
+    file_path, error = whatsapp_fetch_media(message_id, chat_jid)
     if not file_path:
         return [TextContent(type="text", text=json.dumps(
-            {"success": False, "message": "Failed to download media"}))]
+            {"success": False, "message": f"Failed to download media: {error}"}))]
     if not include_content:
         return [TextContent(type="text", text=json.dumps(
             {"success": True, "message": "Media downloaded", "file_path": file_path}))]

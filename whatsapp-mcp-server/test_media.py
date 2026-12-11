@@ -180,22 +180,25 @@ class DownloadMediaToolTests(unittest.TestCase):
 
     def test_returns_image_content_to_the_client(self):
         path = _write(self.tmp.name, "photo.jpg", _image_bytes())
-        with mock.patch.object(self.main, "whatsapp_download_media", return_value=path):
+        with mock.patch.object(self.main, "whatsapp_fetch_media", return_value=(path, None)):
             blocks = self.call()
         self.assertEqual([b.type for b in blocks], ["text", "image"])
         self.assertEqual(json.loads(blocks[0].text)["file_name"], "photo.jpg")
 
     def test_metadata_only_when_content_not_wanted(self):
         path = _write(self.tmp.name, "photo.jpg", _image_bytes())
-        with mock.patch.object(self.main, "whatsapp_download_media", return_value=path):
+        with mock.patch.object(self.main, "whatsapp_fetch_media", return_value=(path, None)):
             blocks = self.call(include_content=False)
         self.assertEqual([b.type for b in blocks], ["text"])
         self.assertEqual(json.loads(blocks[0].text)["file_path"], path)
 
     def test_failed_download(self):
-        with mock.patch.object(self.main, "whatsapp_download_media", return_value=None):
+        with mock.patch.object(self.main, "whatsapp_fetch_media",
+                               return_value=(None, "failed to download media: 410 Gone")):
             blocks = self.call()
-        self.assertFalse(json.loads(blocks[0].text)["success"])
+        result = json.loads(blocks[0].text)
+        self.assertFalse(result["success"])
+        self.assertIn("410 Gone", result["message"])
 
 
 if __name__ == "__main__":
