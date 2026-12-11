@@ -35,8 +35,12 @@
 }
 
 :{$PORT} {
+	# Healthy only while the bridge is connected to WhatsApp (with a 10 minute
+	# grace period, see whatsapp-bridge/health.go). A 502 here means the bridge
+	# process itself is down. Either way the platform health check fails.
 	handle /healthz {
-		respond "ok" 200
+		rewrite * /api/health
+		reverse_proxy 127.0.0.1:8080
 	}
 
 	@whatsapp host {$WHATSAPP_HOST}

@@ -2,7 +2,7 @@ FROM golang:1.26-trixie AS bridge
 WORKDIR /src
 COPY whatsapp-bridge/go.mod whatsapp-bridge/go.sum ./
 RUN go mod download
-COPY whatsapp-bridge/main.go ./
+COPY whatsapp-bridge/*.go ./
 RUN CGO_ENABLED=1 go build -trimpath -o /out/whatsapp-bridge .
 
 FROM alpine:3 AS monarch-src

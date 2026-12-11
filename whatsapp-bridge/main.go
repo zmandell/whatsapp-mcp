@@ -1177,6 +1177,9 @@ func startRESTServer(client *whatsmeow.Client, messageStore *MessageStore, port 
 		})
 	}))
 
+	http.HandleFunc("/api/health", healthHandler(client, bridgeHealth))
+	go watchConnection(client, bridgeHealth)
+
 	// Start the server
 	serverAddr := fmt.Sprintf(":%d", port)
 	fmt.Printf("Starting REST API server on %s...\n", serverAddr)
@@ -1250,6 +1253,10 @@ func main() {
 
 		case *events.MediaRetry:
 			deliverMediaRetry(v)
+
+		case *events.ClientOutdated:
+			bridgeHealth.markOutdated()
+			logger.Errorf("WhatsApp rejected this client version (405); update whatsmeow")
 
 		case *events.Connected:
 			logger.Infof("Connected to WhatsApp")
