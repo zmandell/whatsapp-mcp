@@ -32,7 +32,7 @@ jobs:
         run: |
           python -m compileall -q whatsapp-mcp-server/*.py
           # mcp 1.6 breaks on pydantic >= 2.14; match uv.lock
-          pip install requests "mcp==1.6.0" "pydantic==2.11.1" pillow pypdf pypdfium2
+          pip install requests "mcp==1.6.0" "pydantic==2.11.1" pillow pillow-heif pypdf pypdfium2
           python -m unittest discover -s whatsapp-mcp-server -p "test_*.py"
 
       - name: Build the deploy image

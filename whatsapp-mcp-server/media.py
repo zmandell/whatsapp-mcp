@@ -31,12 +31,20 @@ _TEXT_MIME_PREFIXES = ("text/",)
 _TEXT_MIMES = {"application/json", "application/xml", "application/csv"}
 
 
+# HEIF/HEIC brands in the ISO-BMFF "ftyp" box (iPhone photos).
+_HEIF_BRANDS = {b"heic", b"heix", b"hevc", b"hevx", b"mif1", b"msf1", b"heim", b"heis"}
+
+
 def guess_mime(path: str) -> str:
+    with open(path, "rb") as f:
+        head = f.read(16)
+    # Checked before the extension: minimal Linux images often don't map .heic,
+    # and WhatsApp sends iPhone photos as documents named IMG_1234.HEIC.
+    if head[4:8] == b"ftyp" and head[8:12] in _HEIF_BRANDS:
+        return "image/heic"
     mime, _ = mimetypes.guess_type(path)
     if mime:
         return mime
-    with open(path, "rb") as f:
-        head = f.read(16)
     if head.startswith(b"%PDF"):
         return "application/pdf"
     if head.startswith(b"\xff\xd8\xff"):
@@ -67,7 +75,9 @@ def _image_block(img) -> ImageContent:
 
 def image_content(path: str) -> List[Content]:
     from PIL import Image, ImageOps
+    from pillow_heif import register_heif_opener
 
+    register_heif_opener()
     with Image.open(path) as img:
         img.seek(0)  # first frame of an animated GIF/WebP
         img = ImageOps.exif_transpose(img)  # phone photos carry rotation in EXIF

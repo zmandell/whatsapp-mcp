@@ -92,6 +92,21 @@ class FileContentTests(unittest.TestCase):
         self.assertEqual(self.meta(blocks)["mime_type"], "image/webp")
         self.assertEqual(blocks[1].type, "image")
 
+    def test_iphone_heic_is_converted_to_jpeg(self):
+        from pillow_heif import register_heif_opener
+        register_heif_opener()
+        buf = io.BytesIO()
+        Image.new("RGB", (120, 80), (200, 30, 30)).save(buf, "HEIF")
+        path = _write(self.dir, "IMG_0603", buf.getvalue())  # no extension: detected from the header
+        blocks = media.file_content(path)
+        self.assertEqual(self.meta(blocks)["mime_type"], "image/heic")
+        self.assertEqual(blocks[1].mimeType, "image/jpeg")
+        self.assertEqual(_decode(blocks[1]).size, (120, 80))
+
+    def test_mp4_is_not_mistaken_for_heic(self):
+        path = _write(self.dir, "clip.mp4", b"\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00")
+        self.assertEqual(media.guess_mime(path), "video/mp4")
+
     def test_text_pdf_returns_text_per_page(self):
         path = _write(self.dir, "invoice.pdf", _text_pdf(
             ["Invoice 1042 total due 1250 dollars", "Payment terms net 30 days thank you"]))
