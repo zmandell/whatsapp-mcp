@@ -137,3 +137,11 @@ func TestNewMessageStoreAddsReplyColumnToExistingDB(t *testing.T) {
 		t.Fatalf("a non-reply should store NULL, got %v %v", pdfReplyTo, err)
 	}
 }
+
+func TestExtractDirectPathKeepsSignedQuery(t *testing.T) {
+	url := "https://mmg.whatsapp.net/v/t62.7118-24/13812002_698_n.enc?ccb=11-4&oh=01_SIG&oe=693A1B2C&_nc_sid=5e03e0&mms3=true"
+	want := "/v/t62.7118-24/13812002_698_n.enc?ccb=11-4&oh=01_SIG&oe=693A1B2C&_nc_sid=5e03e0&mms3=true"
+	if got := extractDirectPathFromURL(url); got != want {
+		t.Fatalf("direct path = %q, want %q", got, want)
+	}
+}

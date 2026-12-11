@@ -846,13 +846,10 @@ func extractDirectPathFromURL(url string) string {
 		return url // Return original URL if parsing fails
 	}
 
-	pathPart := parts[1]
-
-	// Remove query parameters
-	pathPart = strings.SplitN(pathPart, "?", 2)[0]
-
-	// Create proper direct path format
-	return "/" + pathPart
+	// Keep the query string: it carries the oh= signature and oe= expiry the
+	// media server checks, and whatsmeow appends "&hash=..." to it. Without
+	// it every download is refused with 403.
+	return "/" + parts[1]
 }
 
 // requireAuth gates a handler behind a static bearer token, checked in
