@@ -101,6 +101,15 @@ func NewMessageStore() (*MessageStore, error) {
 		return nil, fmt.Errorf("failed to create tables: %v", err)
 	}
 
+	// Columns added after the first release; ALTER fails harmlessly once they exist.
+	for _, column := range []string{"reply_to_id TEXT"} {
+		if _, err := db.Exec("ALTER TABLE messages ADD COLUMN " + column); err != nil &&
+			!strings.Contains(err.Error(), "duplicate column name") {
+			db.Close()
+			return nil, fmt.Errorf("failed to add column %s: %v", column, err)
+		}
+	}
+
 	return &MessageStore{db: db}, nil
 }
 
@@ -156,19 +165,26 @@ func (store *MessageStore) TouchChat(jid, fallbackName string, lastMessageTime t
 
 // Store a message in the database
 func (store *MessageStore) StoreMessage(id, chatJID, sender, content string, timestamp time.Time, isFromMe bool,
-	mediaType, filename, url string, mediaKey, fileSHA256, fileEncSHA256 []byte, fileLength uint64) error {
+	mediaType, filename, url string, mediaKey, fileSHA256, fileEncSHA256 []byte, fileLength uint64, replyToID string) error {
 	// Only store if there's actual content or media
 	if content == "" && mediaType == "" {
 		return nil
 	}
 
 	_, err := store.db.Exec(
-		`INSERT OR REPLACE INTO messages 
-		(id, chat_jid, sender, content, timestamp, is_from_me, media_type, filename, url, media_key, file_sha256, file_enc_sha256, file_length) 
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		id, chatJID, sender, content, timestamp, isFromMe, mediaType, filename, url, mediaKey, fileSHA256, fileEncSHA256, fileLength,
+		`INSERT OR REPLACE INTO messages
+		(id, chat_jid, sender, content, timestamp, is_from_me, media_type, filename, url, media_key, file_sha256, file_enc_sha256, file_length, reply_to_id)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		id, chatJID, sender, content, timestamp, isFromMe, mediaType, filename, url, mediaKey, fileSHA256, fileEncSHA256, fileLength, nullIfEmpty(replyToID),
 	)
 	return err
+}
+
+func nullIfEmpty(s string) interface{} {
+	if s == "" {
+		return nil
+	}
+	return s
 }
 
 // Get messages from a chat
@@ -232,8 +248,53 @@ func extractTextContent(msg *waProto.Message) string {
 		return extendedText.GetText()
 	}
 
-	// For now, we're ignoring non-text messages
+	// A photo, video or file sent with text carries that text as its caption.
+	if img := msg.GetImageMessage(); img != nil {
+		return img.GetCaption()
+	}
+	if vid := msg.GetVideoMessage(); vid != nil {
+		return vid.GetCaption()
+	}
+	if doc := msg.GetDocumentMessage(); doc != nil {
+		return doc.GetCaption()
+	}
 	return ""
+}
+
+// extractReplyToID returns the ID of the message this one quotes, if it is a reply.
+func extractReplyToID(msg *waProto.Message) string {
+	if msg == nil {
+		return ""
+	}
+	var ctx interface{ GetStanzaID() string }
+	switch {
+	case msg.GetExtendedTextMessage() != nil:
+		ctx = msg.GetExtendedTextMessage().GetContextInfo()
+	case msg.GetImageMessage() != nil:
+		ctx = msg.GetImageMessage().GetContextInfo()
+	case msg.GetVideoMessage() != nil:
+		ctx = msg.GetVideoMessage().GetContextInfo()
+	case msg.GetAudioMessage() != nil:
+		ctx = msg.GetAudioMessage().GetContextInfo()
+	case msg.GetDocumentMessage() != nil:
+		ctx = msg.GetDocumentMessage().GetContextInfo()
+	case msg.GetStickerMessage() != nil:
+		ctx = msg.GetStickerMessage().GetContextInfo()
+	}
+	if ctx == nil {
+		return ""
+	}
+	return ctx.GetStanzaID()
+}
+
+// unwrapMessage removes the same wrappers whatsmeow strips from live events
+// (ephemeral, view-once, document-with-caption, ...). History sync hands over
+// raw messages, so without this a PDF sent with a caption looks empty and is dropped.
+func unwrapMessage(msg *waProto.Message) *waProto.Message {
+	if msg == nil {
+		return nil
+	}
+	return (&events.Message{RawMessage: msg}).UnwrapRaw().Message
 }
 
 // SendMessageResponse represents the response for the send message API
@@ -455,7 +516,7 @@ func sendWhatsAppMessage(client *whatsmeow.Client, messageStore *MessageStore, r
 	}
 	if serr := messageStore.StoreMessage(
 		sendResp.ID, chatJID.String(), senderUser, message, sendResp.Timestamp, true,
-		sentMediaType, sentFilename, sentURL, sentMediaKey, sentFileSHA256, sentFileEncSHA256, sentFileLength,
+		sentMediaType, sentFilename, sentURL, sentMediaKey, sentFileSHA256, sentFileEncSHA256, sentFileLength, "",
 	); serr != nil {
 		fmt.Printf("Warning: sent message but failed to store it: %v\n", serr)
 	}
@@ -547,6 +608,7 @@ func handleMessage(client *whatsmeow.Client, messageStore *MessageStore, msg *ev
 		fileSHA256,
 		fileEncSHA256,
 		fileLength,
+		extractReplyToID(msg.Message),
 	)
 
 	if err != nil {
@@ -1295,24 +1357,9 @@ func handleHistorySync(client *whatsmeow.Client, messageStore *MessageStore, his
 					continue
 				}
 
-				// Extract text content
-				var content string
-				if msg.Message.Message != nil {
-					if conv := msg.Message.Message.GetConversation(); conv != "" {
-						content = conv
-					} else if ext := msg.Message.Message.GetExtendedTextMessage(); ext != nil {
-						content = ext.GetText()
-					}
-				}
-
-				// Extract media info
-				var mediaType, filename, url string
-				var mediaKey, fileSHA256, fileEncSHA256 []byte
-				var fileLength uint64
-
-				if msg.Message.Message != nil {
-					mediaType, filename, url, mediaKey, fileSHA256, fileEncSHA256, fileLength = extractMediaInfo(msg.Message.Message)
-				}
+				inner := unwrapMessage(msg.Message.Message)
+				content := extractTextContent(inner)
+				mediaType, filename, url, mediaKey, fileSHA256, fileEncSHA256, fileLength := extractMediaInfo(inner)
 
 				// Log the message content for debugging
 				logger.Infof("Message content: %v, Media Type: %v", content, mediaType)
@@ -1368,6 +1415,7 @@ func handleHistorySync(client *whatsmeow.Client, messageStore *MessageStore, his
 					fileSHA256,
 					fileEncSHA256,
 					fileLength,
+					extractReplyToID(inner),
 				)
 				if err != nil {
 					logger.Warnf("Failed to store history message: %v", err)

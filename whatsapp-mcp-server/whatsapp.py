@@ -24,6 +24,8 @@ class Message:
     id: str
     chat_name: Optional[str] = None
     media_type: Optional[str] = None
+    filename: Optional[str] = None
+    reply_to_id: Optional[str] = None
 
 @dataclass
 class Chat:
@@ -274,6 +276,31 @@ def get_reactions_text(chat_jid: str, message_id: str) -> str:
         names_by_emoji.setdefault(emoji, []).append(name)
     return "; ".join(f"{emoji} {', '.join(names)}" for emoji, names in names_by_emoji.items())
 
+def _extra_columns(conn) -> str:
+    cols = {row[1] for row in conn.execute("PRAGMA table_info(messages)")}
+    reply = "messages.reply_to_id" if "reply_to_id" in cols else "NULL"
+    return f", messages.filename, {reply}"
+
+
+def describe_quoted(chat_jid: str, message_id: str) -> str:
+    """Short description of a quoted message: its media and file name, or its text."""
+    try:
+        with closing(sqlite3.connect(MESSAGES_DB_PATH)) as conn:
+            row = conn.execute(
+                "SELECT media_type, filename, content FROM messages WHERE chat_jid = ? AND id = ?",
+                (chat_jid, message_id),
+            ).fetchone()
+    except sqlite3.Error:
+        row = None
+    if not row:
+        return "not in local history"
+    media_type, filename, content = row
+    if media_type:
+        return f"{media_type} {filename}".strip() if filename else media_type
+    text = (content or "").replace("\n", " ")
+    return f'"{text[:60]}…"' if len(text) > 60 else f'"{text}"'
+
+
 def format_message(message: Message, show_chat_info: bool = True) -> None:
     """Print a single message with consistent formatting."""
     output = ""
@@ -284,8 +311,12 @@ def format_message(message: Message, show_chat_info: bool = True) -> None:
         output += f"[{message.timestamp:%Y-%m-%d %H:%M:%S}] "
         
     content_prefix = ""
-    if hasattr(message, 'media_type') and message.media_type:
-        content_prefix = f"[{message.media_type} - Message ID: {message.id} - Chat JID: {message.chat_jid}] "
+    if message.reply_to_id:
+        quoted = describe_quoted(message.chat_jid, message.reply_to_id)
+        content_prefix += f"[reply to Message ID: {message.reply_to_id} ({quoted})] "
+    if message.media_type:
+        label = f"{message.media_type} {message.filename}" if message.filename else message.media_type
+        content_prefix += f"[{label} - Message ID: {message.id} - Chat JID: {message.chat_jid}] "
     
     try:
         sender_name = get_sender_name(message.sender) if not message.is_from_me else "Me"
@@ -326,7 +357,7 @@ def list_messages(
         cursor = conn.cursor()
         
         # Build base query
-        query_parts = ["SELECT messages.timestamp, messages.sender, chats.name, messages.content, messages.is_from_me, chats.jid, messages.id, messages.media_type FROM messages"]
+        query_parts = ["SELECT messages.timestamp, messages.sender, chats.name, messages.content, messages.is_from_me, chats.jid, messages.id, messages.media_type" + _extra_columns(conn) + " FROM messages"]
         query_parts.append("JOIN chats ON messages.chat_jid = chats.jid")
         where_clauses = []
         params = []
@@ -384,7 +415,9 @@ def list_messages(
                 is_from_me=msg[4],
                 chat_jid=msg[5],
                 id=msg[6],
-                media_type=msg[7]
+                media_type=msg[7],
+                filename=msg[8],
+                reply_to_id=msg[9]
             )
             result.append(message)
             
@@ -421,8 +454,9 @@ def get_message_context(
         cursor = conn.cursor()
         
         # Get the target message first
+        extra = _extra_columns(conn)
         cursor.execute("""
-            SELECT messages.timestamp, messages.sender, chats.name, messages.content, messages.is_from_me, chats.jid, messages.id, messages.chat_jid, messages.media_type
+            SELECT messages.timestamp, messages.sender, chats.name, messages.content, messages.is_from_me, chats.jid, messages.id, messages.chat_jid, messages.media_type""" + extra + """
             FROM messages
             JOIN chats ON messages.chat_jid = chats.jid
             WHERE messages.id = ?
@@ -440,12 +474,14 @@ def get_message_context(
             is_from_me=msg_data[4],
             chat_jid=msg_data[5],
             id=msg_data[6],
-            media_type=msg_data[8]
+            media_type=msg_data[8],
+            filename=msg_data[9],
+            reply_to_id=msg_data[10]
         )
         
         # Get messages before
         cursor.execute("""
-            SELECT messages.timestamp, messages.sender, chats.name, messages.content, messages.is_from_me, chats.jid, messages.id, messages.media_type
+            SELECT messages.timestamp, messages.sender, chats.name, messages.content, messages.is_from_me, chats.jid, messages.id, messages.media_type""" + extra + """
             FROM messages
             JOIN chats ON messages.chat_jid = chats.jid
             WHERE messages.chat_jid = ? AND messages.timestamp < ?
@@ -463,12 +499,14 @@ def get_message_context(
                 is_from_me=msg[4],
                 chat_jid=msg[5],
                 id=msg[6],
-                media_type=msg[7]
+                media_type=msg[7],
+                filename=msg[8],
+                reply_to_id=msg[9]
             ))
         
         # Get messages after
         cursor.execute("""
-            SELECT messages.timestamp, messages.sender, chats.name, messages.content, messages.is_from_me, chats.jid, messages.id, messages.media_type
+            SELECT messages.timestamp, messages.sender, chats.name, messages.content, messages.is_from_me, chats.jid, messages.id, messages.media_type""" + extra + """
             FROM messages
             JOIN chats ON messages.chat_jid = chats.jid
             WHERE messages.chat_jid = ? AND messages.timestamp > ?
@@ -486,7 +524,9 @@ def get_message_context(
                 is_from_me=msg[4],
                 chat_jid=msg[5],
                 id=msg[6],
-                media_type=msg[7]
+                media_type=msg[7],
+                filename=msg[8],
+                reply_to_id=msg[9]
             ))
         
         return MessageContext(

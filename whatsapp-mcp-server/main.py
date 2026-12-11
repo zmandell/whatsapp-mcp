@@ -1,5 +1,8 @@
-from typing import List, Dict, Any, Optional
+import json
+from typing import List, Dict, Any, Optional, Union
 from mcp.server.fastmcp import FastMCP
+from mcp.types import ImageContent, TextContent
+from media import file_content
 from whatsapp import (
     search_contacts as whatsapp_search_contacts,
     list_messages as whatsapp_list_messages,
@@ -222,29 +225,35 @@ def send_audio_message(recipient: str, media_path: str) -> Dict[str, Any]:
     }
 
 @mcp.tool()
-def download_media(message_id: str, chat_jid: str) -> Dict[str, Any]:
-    """Download media from a WhatsApp message and get the local file path.
-    
+def download_media(
+    message_id: str,
+    chat_jid: str,
+    include_content: bool = True,
+    pdf_pages: Optional[str] = None,
+) -> List[Union[TextContent, ImageContent]]:
+    """Download the photo, PDF or file attached to a WhatsApp message and return its content.
+
+    Photos come back as images you can look at. PDFs come back as their text,
+    or as page images when they are scanned and have no text layer. Plain-text
+    files (txt, csv, json) come back as text. Audio, video and Office documents
+    return only their name, type and size. The first block is always JSON
+    metadata (file_name, mime_type, size_bytes, file_path).
+
     Args:
-        message_id: The ID of the message containing the media
+        message_id: The ID of the message containing the media (list_messages shows it)
         chat_jid: The JID of the chat containing the message
-    
-    Returns:
-        A dictionary containing success status, a status message, and the file path if successful
+        include_content: False returns only the metadata, without the file's content
+        pdf_pages: For PDFs, which pages to return, e.g. "1-3,7". Defaults to all
+            pages up to a size limit; the metadata says where it stopped.
     """
     file_path = whatsapp_download_media(message_id, chat_jid)
-    
-    if file_path:
-        return {
-            "success": True,
-            "message": "Media downloaded successfully",
-            "file_path": file_path
-        }
-    else:
-        return {
-            "success": False,
-            "message": "Failed to download media"
-        }
+    if not file_path:
+        return [TextContent(type="text", text=json.dumps(
+            {"success": False, "message": "Failed to download media"}))]
+    if not include_content:
+        return [TextContent(type="text", text=json.dumps(
+            {"success": True, "message": "Media downloaded", "file_path": file_path}))]
+    return file_content(file_path, pdf_pages)
 
 if __name__ == "__main__":
     # Initialize and run the server
